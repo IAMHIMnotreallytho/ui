@@ -4,7 +4,7 @@
 
 -- TODO
 --- Colorpicker
---- Keybinds
+--- Scrolling possibly? tbh maybe not, would need a rewrite of some kind
 
 -- (Scroll down for example)
 
@@ -14,6 +14,8 @@ Window:Initialize() -- ALWAYS call this at the end of your code
 Window:Tab({ Title: string })
 
 Tab:Section({ Title: string, Side: 'Left' | 'Right' })
+
+Section:Label({ Title: string, Center: bool })
 
 Section:Button({ Title: string }, function () )
 
@@ -72,6 +74,8 @@ Tab1Section1:Seperator({Title = "Seperator"})
 local Button = Tab1Section1:Button({Title = "Button"}, function()
     print("Pressed")
 end)
+
+Tab1Section1:Label({Title = "Label"})
 
 local Checkbox = Tab1Section1:Checkbox({Title = "Checkbox", Default = false}, function(Value)
     print(Value)
@@ -168,7 +172,7 @@ function Signal:Fire(...)
 		if item._connected then
 			local ok, err = pcall(item._fn, ...)
 			if not ok then
-				print("error in signalS")
+				print("error in signal")
 				error(err)
 			end
 		end
@@ -197,6 +201,9 @@ Tab.__index = Tab
 
 local Section = {}
 Section.__index = Section
+
+local Label = {}
+Label.__index = Label
 
 local Seperator = {}
 Seperator.__index = Seperator
@@ -229,6 +236,7 @@ local Colorpicker = {}
 Colorpicker.__index = Colorpicker
 
 local WidgetType = {
+	Label = 0,
 	Seperator = 1,
 	Button = 2,
 	Checkbox = 3,
@@ -253,7 +261,7 @@ function Utility.GetTextBounds(str)
 end
 
 function Utility.IsHoveredOver(drawing, ignoreList)
-	if not drawing.Visible then
+	if not drawing.Visible or not isrbxactive() then
 		return false
 	end
 	local mx, my = Mouse.X, Mouse.Y
@@ -270,12 +278,7 @@ function Utility.IsHoveredOver(drawing, ignoreList)
 	end
 
 	for _, drawing in pairs(ignoreList) do
-		if
-			mx >= drawing.Position.X
-			and mx <= drawing.Position.X + drawing.Size.X
-			and my >= drawing.Position.Y
-			and my <= drawing.Position.Y + drawing.Size.Y
-		then
+		if mx >= drawing.Position.X and mx <= drawing.Position.X + drawing.Size.X and my >= drawing.Position.Y and my <= drawing.Position.Y + drawing.Size.Y then
 			return false
 		end
 	end
@@ -286,10 +289,7 @@ end
 function Utility.GetAllSelectionDrawings(widget)
 	local drawings = {}
 	for _, _widget in widget.Section.var.widgets do
-		if
-			(_widget.WidgetType == WidgetType.Selection or _widget.WidgetType == WidgetType.MultiSelection)
-			and _widget ~= widget
-		then
+		if (_widget.WidgetType == WidgetType.Selection or _widget.WidgetType == WidgetType.MultiSelection) and _widget ~= widget then
 			for _, selectionDrawings in _widget.var.SelectionDrawings do
 				for _, selectionDrawing in selectionDrawings do
 					if not selectionDrawing.Visible then
@@ -570,6 +570,7 @@ function UI:Window(Options)
 			cTextPlaceholder = Color3.fromRGB(150, 150, 160),
 		},
 		Widgets = {
+			Label = {},
 			Seperator = {
 				cLine = Color3.fromRGB(88, 101, 242),
 			},
@@ -678,15 +679,11 @@ function UI:Window(Options)
 			return
 		end
 		local ViewportSize = game:GetService("Workspace").CurrentCamera.ViewportSize
-		DragBorder.Position = Vector2.new(
-			math.clamp(Mouse.X + dragStartOffset.X, 0, ViewportSize.X - DragBorder.Size.X),
-			math.clamp(Mouse.Y + dragStartOffset.Y, 0, ViewportSize.Y - DragBorder.Size.Y)
-		)
+		DragBorder.Position = Vector2.new(math.clamp(Mouse.X + dragStartOffset.X, 0, ViewportSize.X - DragBorder.Size.X), math.clamp(Mouse.Y + dragStartOffset.Y, 0, ViewportSize.Y - DragBorder.Size.Y))
 	end)
 
 	self.input[self.window.Keybind]["keydownevent"]:Connect(function()
 		self.open = not self.open
-		setrobloxinput(not self.open)
 	end)
 
 	self.window.var = {
@@ -794,6 +791,34 @@ function Tab:Section(Options)
 	return Section
 end
 
+function Section:Label(Options)
+	if not Options then
+		Options = {}
+	end
+
+	local Label = setmetatable({}, Label)
+	Label.Section = self
+	Label.WidgetType = WidgetType.Label
+
+	Label.Title = Options["Title"] or ""
+	Label.Center = Options["Center"] or false
+
+	local Title = Drawing.new("Text")
+	Title.Text = Label.Title
+	Title.Outline = true
+	Title.Color = Label.Section.Window.theme.Text.cText
+	Title.ZIndex = -14
+
+	Label.var = {
+		drawings = {
+			Title = Title,
+		},
+	}
+
+	table.insert(Label.Section.var.widgets, Label)
+	return Label
+end
+
 function Section:Seperator(Options)
 	if not Options then
 		Options = {}
@@ -856,11 +881,10 @@ function Section:Button(Options, Callback)
 	Title.ZIndex = -12
 
 	Button.Section.Window.input.LMB["keydownevent"]:Connect(function()
-		if
-			Button.Section.Window.open
-			and Utility.IsHoveredOver(ButtonBackground, Utility.GetAllSelectionDrawings(Button))
-		then
-			Button.Callback()
+		if Button.Section.Window.open and Utility.IsHoveredOver(ButtonBackground, Utility.GetAllSelectionDrawings(Button)) then
+			spawn(function()
+				Button.Callback()
+			end)
 		end
 	end)
 
@@ -888,6 +912,9 @@ function Section:Checkbox(Options, Callback)
 	Checkbox.Title = Options["Title"] or "No title"
 	Checkbox.Enabled = Options["Default"] ~= nil and Options["Default"] or false
 	Checkbox.Callback = Callback or function(Value) end
+	spawn(function()
+		Checkbox.Callback(Checkbox.Enabled)
+	end)
 
 	local CheckboxBackground = Drawing.new("Square")
 	CheckboxBackground.Filled = true
@@ -906,12 +933,11 @@ function Section:Checkbox(Options, Callback)
 	Title.ZIndex = -12
 
 	Checkbox.Section.Window.input.LMB["keydownevent"]:Connect(function()
-		if
-			Checkbox.Section.Window.open
-			and Utility.IsHoveredOver(CheckboxBackground, Utility.GetAllSelectionDrawings(Checkbox))
-		then
+		if Checkbox.Section.Window.open and Utility.IsHoveredOver(CheckboxBackground, Utility.GetAllSelectionDrawings(Checkbox)) then
 			Checkbox.Enabled = not Checkbox.Enabled
-			Checkbox.Callback(Checkbox.Enabled)
+			spawn(function()
+				Checkbox.Callback(Checkbox.Enabled)
+			end)
 		end
 	end)
 
@@ -920,7 +946,6 @@ function Section:Checkbox(Options, Callback)
 			CheckboxBackground = CheckboxBackground,
 			Border = Border,
 			Title = Title,
-			KeybindText = KeybindText,
 		},
 	}
 
@@ -931,7 +956,10 @@ function Checkbox:Get()
 	return self.Enabled
 end
 function Checkbox:Set(Value)
-	self.Enabled = Value or self.Enabled
+	self.Enabled = Value
+	spawn(function()
+		self.Callback(self.Enabled)
+	end)
 end
 
 function Section:TextBox(Options, Callback)
@@ -973,17 +1001,15 @@ function Section:TextBox(Options, Callback)
 	Write.ZIndex = -11
 
 	TextBox.Section.Window.input.LMB["keydownevent"]:Connect(function()
-		if
-			TextBox.Section.Window.open
-			and Utility.IsHoveredOver(TextBoxBackground, Utility.GetAllSelectionDrawings(TextBox))
-			and not self.writing
-		then
+		if TextBox.Section.Window.open and Utility.IsHoveredOver(TextBoxBackground, Utility.GetAllSelectionDrawings(TextBox)) and not self.writing then
 			TextBox.Writing = true
 			self.writing = true
 		elseif TextBox.Writing then
 			TextBox.Writing = false
 			self.writing = false
-			TextBox.Callback(Write.Text)
+			spawn(function()
+				TextBox.Callback(Write.Text)
+			end)
 			Write.Text = ""
 		end
 	end)
@@ -1001,7 +1027,9 @@ function Section:TextBox(Options, Callback)
 		end
 		TextBox.Writing = false
 		self.writing = false
-		TextBox.Callback(Write.Text)
+		spawn(function()
+			TextBox.Callback(Write.Text)
+		end)
 		Write.Text = ""
 	end)
 
@@ -1048,6 +1076,9 @@ function Section:Slider(Options, Callback)
 	Slider.Value = math.clamp(Options["Default"], Slider.Min, Slider.Max) or 0
 	Slider.Step = Options["Step"] or 1
 	Slider.Callback = Callback or function(Value) end
+	spawn(function()
+		Slider.Callback(Slider.Value)
+	end)
 
 	Slider.sliding = false
 
@@ -1079,10 +1110,7 @@ function Section:Slider(Options, Callback)
 	ValueText.ZIndex = -11
 
 	Slider.Section.Window.input.LMB["keydownevent"]:Connect(function()
-		if
-			Slider.Section.Window.open
-			and Utility.IsHoveredOver(SliderBackground, Utility.GetAllSelectionDrawings(Slider))
-		then
+		if Slider.Section.Window.open and Utility.IsHoveredOver(SliderBackground, Utility.GetAllSelectionDrawings(Slider)) then
 			Slider.sliding = true
 		end
 	end)
@@ -1096,23 +1124,12 @@ function Section:Slider(Options, Callback)
 			return
 		end
 		local _oldSliderValue = Slider.Value
-		Slider.Value = math.clamp(
-			math.floor(
-				(
-					Slider.Min
-					+ (Slider.Max - Slider.Min)
-						* math.clamp(Mouse.X - SliderBackground.Position.X, 0, SliderBackground.Size.X)
-						/ SliderBackground.Size.X
-				)
-						/ Slider.Step
-					+ 0.5
-			) * Slider.Step,
-			Slider.Min,
-			Slider.Max
-		)
+		Slider.Value = math.clamp(math.floor((Slider.Min + (Slider.Max - Slider.Min) * math.clamp(Mouse.X - SliderBackground.Position.X, 0, SliderBackground.Size.X) / SliderBackground.Size.X) / Slider.Step + 0.5) * Slider.Step, Slider.Min, Slider.Max)
 
 		if Slider.Value ~= _oldSliderValue then
-			Slider.Callback(Slider.Value)
+			spawn(function()
+				Slider.Callback(Slider.Value)
+			end)
 		end
 	end)
 
@@ -1131,6 +1148,7 @@ function Section:Slider(Options, Callback)
 end
 function Slider:Set(Value)
 	self.Value = math.clamp(Value, self.Min, self.Max)
+	self.Callback(self.Value)
 end
 function Slider:Get()
 	return self.Value
@@ -1155,6 +1173,9 @@ function Section:RangeSlider(Options, Callback)
 	RangeSlider.HighValue = math.clamp(Options["DefaultHigh"], RangeSlider.Min, RangeSlider.Max) or 0
 	RangeSlider.Step = Options["Step"] or 1
 	RangeSlider.Callback = Callback or function(Low, High) end
+	spawn(function()
+		RangeSlider.Callback(RangeSlider.LowValue, RangeSlider.HighValue)
+	end)
 
 	RangeSlider.lowSliding = false
 	RangeSlider.highSliding = false
@@ -1166,14 +1187,12 @@ function Section:RangeSlider(Options, Callback)
 
 	local RangeSliderBackgroundActiveLow = Drawing.new("Square")
 	RangeSliderBackgroundActiveLow.Filled = true
-	RangeSliderBackgroundActiveLow.Color =
-		RangeSlider.Section.Window.theme.Widgets.RangeSlider.cRangeSliderBackgroundActiveLow
+	RangeSliderBackgroundActiveLow.Color = RangeSlider.Section.Window.theme.Widgets.RangeSlider.cRangeSliderBackgroundActiveLow
 	RangeSliderBackgroundActiveLow.ZIndex = -13
 
 	local RangeSliderBackgroundActiveHigh = Drawing.new("Square")
 	RangeSliderBackgroundActiveHigh.Filled = true
-	RangeSliderBackgroundActiveHigh.Color =
-		RangeSlider.Section.Window.theme.Widgets.RangeSlider.cRangeSliderBackgroundActiveHigh
+	RangeSliderBackgroundActiveHigh.Color = RangeSlider.Section.Window.theme.Widgets.RangeSlider.cRangeSliderBackgroundActiveHigh
 	RangeSliderBackgroundActiveHigh.ZIndex = -12
 
 	local Border = Drawing.new("Square")
@@ -1196,35 +1215,9 @@ function Section:RangeSlider(Options, Callback)
 	RangeSlider.Section.Window.input.LMB["keydownevent"]:Connect(function()
 		local _lowDistance = Mouse.X - RangeSliderBackground.Position.X
 		local _highDistance = RangeSliderBackground.Position.X + RangeSliderBackground.Size.X - Mouse.X
-		if
-			RangeSlider.Section.Window.open
-			and Utility.IsHoveredOver(RangeSliderBackground, Utility.GetAllSelectionDrawings(RangeSlider))
-			and (
-				(_lowDistance < _highDistance)
-				or (
-					RangeSlider.Section.Window.open
-					and Utility.IsHoveredOver(
-						RangeSliderBackgroundActiveLow,
-						Utility.GetAllSelectionDrawings(RangeSlider)
-					)
-				)
-			)
-		then
+		if RangeSlider.Section.Window.open and Utility.IsHoveredOver(RangeSliderBackground, Utility.GetAllSelectionDrawings(RangeSlider)) and ((_lowDistance < _highDistance) or (RangeSlider.Section.Window.open and Utility.IsHoveredOver(RangeSliderBackgroundActiveLow, Utility.GetAllSelectionDrawings(RangeSlider)))) then
 			RangeSlider.lowSliding = true
-		elseif
-			RangeSlider.Section.Window.open
-			and Utility.IsHoveredOver(RangeSliderBackground, Utility.GetAllSelectionDrawings(RangeSlider))
-			and (
-				(_highDistance < _lowDistance)
-				or (
-					RangeSlider.Section.Window.open
-					and Utility.IsHoveredOver(
-						RangeSliderBackgroundActiveHigh,
-						Utility.GetAllSelectionDrawings(RangeSlider)
-					)
-				)
-			)
-		then
+		elseif RangeSlider.Section.Window.open and Utility.IsHoveredOver(RangeSliderBackground, Utility.GetAllSelectionDrawings(RangeSlider)) and ((_highDistance < _lowDistance) or (RangeSlider.Section.Window.open and Utility.IsHoveredOver(RangeSliderBackgroundActiveHigh, Utility.GetAllSelectionDrawings(RangeSlider)))) then
 			RangeSlider.highSliding = true
 		end
 	end)
@@ -1241,43 +1234,21 @@ function Section:RangeSlider(Options, Callback)
 
 		if RangeSlider.lowSliding then
 			local _oldSliderValue = RangeSlider.LowValue
-			RangeSlider.LowValue = math.clamp(
-				math.floor(
-					(
-						RangeSlider.Min
-						+ (RangeSlider.Max - RangeSlider.Min)
-							* math.clamp(Mouse.X - RangeSliderBackground.Position.X, 0, RangeSliderBackground.Size.X)
-							/ RangeSliderBackground.Size.X
-					)
-							/ RangeSlider.Step
-						+ 0.5
-				) * RangeSlider.Step,
-				RangeSlider.Min,
-				RangeSlider.HighValue
-			)
+			RangeSlider.LowValue = math.clamp(math.floor((RangeSlider.Min + (RangeSlider.Max - RangeSlider.Min) * math.clamp(Mouse.X - RangeSliderBackground.Position.X, 0, RangeSliderBackground.Size.X) / RangeSliderBackground.Size.X) / RangeSlider.Step + 0.5) * RangeSlider.Step, RangeSlider.Min, RangeSlider.HighValue)
 
 			if RangeSlider.LowValue ~= _oldSliderValue then
-				RangeSlider.Callback(RangeSlider.LowValue, RangeSlider.HighValue)
+				spawn(function()
+					RangeSlider.Callback(RangeSlider.LowValue, RangeSlider.HighValue)
+				end)
 			end
 		elseif RangeSlider.highSliding then
 			local _oldSliderValue = RangeSlider.HighValue
-			RangeSlider.HighValue = math.clamp(
-				math.floor(
-					(
-						RangeSlider.Min
-						+ (RangeSlider.Max - RangeSlider.Min)
-							* math.clamp(Mouse.X - RangeSliderBackground.Position.X, 0, RangeSliderBackground.Size.X)
-							/ RangeSliderBackground.Size.X
-					)
-							/ RangeSlider.Step
-						+ 0.5
-				) * RangeSlider.Step,
-				RangeSlider.LowValue,
-				RangeSlider.Max
-			)
+			RangeSlider.HighValue = math.clamp(math.floor((RangeSlider.Min + (RangeSlider.Max - RangeSlider.Min) * math.clamp(Mouse.X - RangeSliderBackground.Position.X, 0, RangeSliderBackground.Size.X) / RangeSliderBackground.Size.X) / RangeSlider.Step + 0.5) * RangeSlider.Step, RangeSlider.LowValue, RangeSlider.Max)
 
 			if RangeSlider.HighValue ~= _oldSliderValue then
-				RangeSlider.Callback(RangeSlider.LowValue, RangeSlider.HighValue)
+				spawn(function()
+					RangeSlider.Callback(RangeSlider.LowValue, RangeSlider.HighValue)
+				end)
 			end
 		end
 	end)
@@ -1298,9 +1269,11 @@ function Section:RangeSlider(Options, Callback)
 end
 function RangeSlider:SetLow(Value)
 	self.LowValue = math.clamp(Value, self.Min, self.HighValue)
+	self.Callback(self.LowValue, self.HighValue)
 end
 function RangeSlider:SetHigh(Value)
 	self.HighValue = math.clamp(Value, self.LowValue, self.Max)
+	self.Callback(self.LowValue, self.HighValue)
 end
 function RangeSlider:GetLow()
 	return self.LowValue
@@ -1322,6 +1295,9 @@ function Section:Selection(Options, Callback)
 	Selection.Selections = Options["Options"] or { "Nothing provide" }
 	Selection.Selected = Options["Default"] or Selection.Selections
 	Selection.Callback = Callback or function(Selected) end
+	spawn(function()
+		Selection.Callback(Selection.Selected)
+	end)
 
 	Selection.open = false
 
@@ -1368,7 +1344,9 @@ function Section:Selection(Options, Callback)
 			if Selection.Section.Window.open and Selection.open and Utility.IsHoveredOver(SelectionBackground) then
 				Selection.open = false
 				Selection.Selected = selection
-				Selection.Callback(selection)
+				spawn(function()
+					Selection.Callback(selection)
+				end)
 			end
 		end)
 
@@ -1380,10 +1358,7 @@ function Section:Selection(Options, Callback)
 	end
 
 	Selection.Section.Window.input.LMB["keyupevent"]:Connect(function()
-		if
-			Selection.Section.Window.open
-			and Utility.IsHoveredOver(SelectionButtonBackground, Utility.GetAllSelectionDrawings(Selection))
-		then
+		if Selection.Section.Window.open and Utility.IsHoveredOver(SelectionButtonBackground, Utility.GetAllSelectionDrawings(Selection)) then
 			Selection.open = not Selection.open
 		end
 	end)
@@ -1404,6 +1379,13 @@ end
 function Selection:Get()
 	return self.Selected
 end
+function Selection:Update(Options)
+	self.Selections = Options or self.Selections
+	self.Selected = self.Selections[table.find(self.Selections, self.Selected)] or self.Selections[1]
+	spawn(function()
+		self.Callback(self.Selected)
+	end)
+end
 
 function Section:MultiSelection(Options, Callback)
 	if not Options then
@@ -1418,13 +1400,15 @@ function Section:MultiSelection(Options, Callback)
 	MultiSelection.Selections = Options["Options"] or { "Nothing provided" }
 	MultiSelection.Selected = Options["Default"] or MultiSelection.Selections
 	MultiSelection.Callback = Callback or function(Selected) end
+	spawn(function()
+		MultiSelection.Callback(MultiSelection.Selected)
+	end)
 
 	MultiSelection.open = false
 
 	local MultiSelectionButtonBackground = Drawing.new("Square")
 	MultiSelectionButtonBackground.Filled = true
-	MultiSelectionButtonBackground.Color =
-		MultiSelection.Section.Window.theme.Widgets.MultiSelection.cMultiSelectionBackground
+	MultiSelectionButtonBackground.Color = MultiSelection.Section.Window.theme.Widgets.MultiSelection.cMultiSelectionBackground
 	MultiSelectionButtonBackground.ZIndex = -14
 
 	local Border = Drawing.new("Square")
@@ -1463,18 +1447,15 @@ function Section:MultiSelection(Options, Callback)
 		Title.ZIndex = -4
 
 		MultiSelection.Section.Window.input.LMB["keyupevent"]:Connect(function()
-			if
-				MultiSelection.Section.Window.open
-				and MultiSelection.open
-				and Utility.IsHoveredOver(MultiSelectionBackground)
-			then
-				print(MultiSelection.Selected[1])
+			if MultiSelection.Section.Window.open and MultiSelection.open and Utility.IsHoveredOver(MultiSelectionBackground) then
 				if table.find(MultiSelection.Selected, selection) then
 					table.remove(MultiSelection.Selected, table.find(MultiSelection.Selected, selection))
 				else
 					table.insert(MultiSelection.Selected, selection)
 				end
-				MultiSelection.Callback(MultiSelection.Selected)
+				spawn(function()
+					MultiSelection.Callback(MultiSelection.Selected)
+				end)
 			end
 		end)
 
@@ -1486,10 +1467,7 @@ function Section:MultiSelection(Options, Callback)
 	end
 
 	MultiSelection.Section.Window.input.LMB["keyupevent"]:Connect(function()
-		if
-			MultiSelection.Section.Window.open
-			and Utility.IsHoveredOver(MultiSelectionButtonBackground, Utility.GetAllSelectionDrawings(MultiSelection))
-		then
+		if MultiSelection.Section.Window.open and Utility.IsHoveredOver(MultiSelectionButtonBackground, Utility.GetAllSelectionDrawings(MultiSelection)) then
 			MultiSelection.open = not MultiSelection.open
 		end
 	end)
@@ -1506,6 +1484,16 @@ function Section:MultiSelection(Options, Callback)
 
 	table.insert(MultiSelection.Section.var.widgets, MultiSelection)
 	return MultiSelection
+end
+function MultiSelection:Get()
+	return self.Selected
+end
+function MultiSelection:Update(Options)
+	self.Selections = Options or self.Selections
+	self.Selected = self.Selections[table.find(self.Selections, self.Selected)] or { self.Selections[1] }
+	spawn(function()
+		self.Callback(self.Selected)
+	end)
 end
 
 function Section:Keybind(Options, Callback)
@@ -1542,7 +1530,9 @@ function Section:Keybind(Options, Callback)
 		Values["keydownevent"]:Connect(function()
 			if not Keybind.ChangingKey then
 				if Key == Keybind.Key then
-					Keybind.Callback()
+					spawn(function()
+						Keybind.Callback()
+					end)
 				end
 				return
 			end
@@ -1678,9 +1668,7 @@ function Window:Update() -- gotta rework this later, its ugly lmao
 				elseif widget.WidgetType == WidgetType.Colorpicker then
 					Utility.ShowDrawings(widget.var.pixelDrawings, self.open and self.activetab == tab and widget.open)
 					Utility.ShowDrawings(widget.var.drawings, self.open and self.activetab == tab)
-					widget.var.drawings.ColorpickerBackground.Visible = self.open
-						and self.activetab == tab
-						and widget.open
+					widget.var.drawings.ColorpickerBackground.Visible = self.open and self.activetab == tab and widget.open
 				else
 					Utility.ShowDrawings(widget.var.drawings, self.open and self.activetab == tab)
 				end
@@ -1705,9 +1693,7 @@ function Window:Update() -- gotta rework this later, its ugly lmao
 	local Drawings = self.window.var.drawings
 
 	if not self.dragoffset then
-		self.dragoffset = (
-			ViewportSize / 2 - Vector2.new(self.window.Size.X * SizeOffset.X, self.window.Size.Y * SizeOffset.Y) / 2
-		)
+		self.dragoffset = (ViewportSize / 2 - Vector2.new(self.window.Size.X * SizeOffset.X, self.window.Size.Y * SizeOffset.Y) / 2)
 	end
 
 	Drawings.Background.Size = Vector2.new(self.window.Size.X * SizeOffset.X, self.window.Size.Y * SizeOffset.Y)
@@ -1719,30 +1705,20 @@ function Window:Update() -- gotta rework this later, its ugly lmao
 	Drawings.TopBar.Size = Vector2.new(Drawings.Background.Size.X, 25 * SizeOffset.Y)
 	Drawings.TopBar.Position = Drawings.Background.Position
 
-	Drawings.Title.Position = Drawings.Background.Position
-		+ Vector2.new(4, Utility.GetTextBounds(Drawings.Title.Text).Y * SizeOffset.Y)
+	Drawings.Title.Position = Drawings.Background.Position + Vector2.new(4, Utility.GetTextBounds(Drawings.Title.Text).Y * SizeOffset.Y)
 
 	for index, tab in self.window.var.tabs do
 		local selected = self.activetab == tab
 
-		tab.var.drawings.TabBackground.Size =
-			Vector2.new(Drawings.TopBar.Size.X / #self.window.var.tabs, Drawings.TopBar.Size.Y)
-		tab.var.drawings.TabBackground.Position = Vector2.new(
-			Drawings.TopBar.Position.X + tab.var.drawings.TabBackground.Size.X * (index - 1),
-			Drawings.TopBar.Position.Y + Drawings.TopBar.Size.Y
-		)
+		tab.var.drawings.TabBackground.Size = Vector2.new(Drawings.TopBar.Size.X / #self.window.var.tabs, Drawings.TopBar.Size.Y)
+		tab.var.drawings.TabBackground.Position = Vector2.new(Drawings.TopBar.Position.X + tab.var.drawings.TabBackground.Size.X * (index - 1), Drawings.TopBar.Position.Y + Drawings.TopBar.Size.Y)
 
 		tab.var.drawings.Border.Size = tab.var.drawings.TabBackground.Size - Vector2.new(2, 2)
 		tab.var.drawings.Border.Position = tab.var.drawings.TabBackground.Position + Vector2.new(1, 1)
 
-		tab.var.drawings.Title.Position = tab.var.drawings.TabBackground.Position
-			+ Vector2.new(
-				TabOffsetX / 2 + 4 * SizeOffset.X,
-				Utility.GetTextBounds(tab.var.drawings.Title.Text).Y * SizeOffset.Y
-			)
+		tab.var.drawings.Title.Position = tab.var.drawings.TabBackground.Position + Vector2.new(TabOffsetX / 2 + 4 * SizeOffset.X, Utility.GetTextBounds(tab.var.drawings.Title.Text).Y * SizeOffset.Y)
 
-		tab.var.drawings.TabBackground.Color = (selected and self.theme.Tab.cTabSelectedBackground)
-			or self.theme.Tab.cTabUnselectedBackground
+		tab.var.drawings.TabBackground.Color = (selected and self.theme.Tab.cTabSelectedBackground) or self.theme.Tab.cTabUnselectedBackground
 		tab.var.drawings.Border.Color = (selected and self.theme.Tab.cTabBorderSelected) or self.theme.Tab.cTabBorder
 
 		if not selected then
@@ -1767,242 +1743,125 @@ function Window:Update() -- gotta rework this later, its ugly lmao
 			local _sideAddition = section.Side == "Right" and Drawings.Background.Size.X / 2 or 0
 			local _sizeOffset = TabOffsetX * (section.Side == "Right" and 2 or 1)
 
-			local _toAddY = (section.Side == "Left" and _otherSectionsOffsetL)
-				or (section.Side == "Right" and _otherSectionsOffsetR)
-				or 0
+			local _toAddY = (section.Side == "Left" and _otherSectionsOffsetL) or (section.Side == "Right" and _otherSectionsOffsetR) or 0
 
-			local _sectionPosition = Vector2.new(
-				Drawings.TopBar.Position.X,
-				Drawings.TopBar.Position.Y
-					+ Drawings.TopBar.Size.Y
-					+ tab.var.drawings.TabBackground.Size.Y
-					+ SectionOffsetY
-			) + Vector2.new(TabOffsetX + _sideAddition, SectionOffsetY + _toAddY)
+			local _sectionPosition = Vector2.new(Drawings.TopBar.Position.X, Drawings.TopBar.Position.Y + Drawings.TopBar.Size.Y + tab.var.drawings.TabBackground.Size.Y + SectionOffsetY) + Vector2.new(TabOffsetX + _sideAddition, SectionOffsetY + _toAddY)
 
 			local _originalSize = section.var.drawings.SectionBackground.Size
-			local _offset = 15
+			local _offset = 12.5
 			for _, widget in section.var.widgets do
 				local wType = widget.WidgetType
-				if wType == WidgetType.Seperator then
-					widget.var.drawings.Line.Size =
-						Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 2 * SizeOffset.Y)
-					widget.var.drawings.Line.Position = _sectionPosition
-						+ Vector2.new(4, _originalSize.Y / 2 + _offset)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+				if wType == WidgetType.Label then
+					if widget.Center then
+						widget.var.drawings.Title.Position = _sectionPosition + Vector2.new(section.var.drawings.SectionBackground.Size.X / 2 - Utility.GetTextBounds(widget.var.drawings.Title.Text).X / 2, _offset)
+					else
+						widget.var.drawings.Title.Position = _sectionPosition + Vector2.new(6, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					end
+					_offset += 15
+				elseif wType == WidgetType.Seperator then
+					widget.var.drawings.Line.Size = Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 2 * SizeOffset.Y)
+					widget.var.drawings.Line.Position = _sectionPosition + Vector2.new(4, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 
-					widget.var.drawings.Title.Position = widget.var.drawings.Line.Position
-						+ Vector2.new(
-							widget.var.drawings.Line.Size.X / 2
-								- Utility.GetTextBounds(widget.var.drawings.Title.Text).X / 2,
-							-1 - Utility.GetTextBounds(widget.var.drawings.Title.Text).Y / 2
-						)
+					widget.var.drawings.Title.Position = widget.var.drawings.Line.Position + Vector2.new(widget.var.drawings.Line.Size.X / 2 - Utility.GetTextBounds(widget.var.drawings.Title.Text).X / 2, -1 - Utility.GetTextBounds(widget.var.drawings.Title.Text).Y / 2)
 
 					_offset += widget.var.drawings.Line.Size.Y * 7.5
 				elseif wType == WidgetType.Button then
-					widget.var.drawings.ButtonBackground.Size =
-						Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 20 * SizeOffset.Y)
-					widget.var.drawings.ButtonBackground.Position = _sectionPosition
-						+ Vector2.new(4, _originalSize.Y / 2 + _offset)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					widget.var.drawings.ButtonBackground.Size = Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 20 * SizeOffset.Y)
+					widget.var.drawings.ButtonBackground.Position = _sectionPosition + Vector2.new(4, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 
 					widget.var.drawings.Border.Size = widget.var.drawings.ButtonBackground.Size - Vector2.new(2, 2)
-					widget.var.drawings.Border.Position = widget.var.drawings.ButtonBackground.Position
-						+ Vector2.new(1, 1)
+					widget.var.drawings.Border.Position = widget.var.drawings.ButtonBackground.Position + Vector2.new(1, 1)
 
-					widget.var.drawings.Title.Position = widget.var.drawings.ButtonBackground.Position
-						+ Vector2.new(
-							widget.var.drawings.ButtonBackground.Size.X / 2
-								- Utility.GetTextBounds(widget.var.drawings.Title.Text).X / 2,
-							Utility.GetTextBounds(widget.var.drawings.Title.Text).Y / 2
-						)
+					widget.var.drawings.Title.Position = widget.var.drawings.ButtonBackground.Position + Vector2.new(widget.var.drawings.ButtonBackground.Size.X / 2 - Utility.GetTextBounds(widget.var.drawings.Title.Text).X / 2, Utility.GetTextBounds(widget.var.drawings.Title.Text).Y / 2)
 
 					_offset += widget.var.drawings.ButtonBackground.Size.Y + 10
 				elseif wType == WidgetType.Checkbox then
 					local _checkboxscale = math.min(SizeOffset.X, SizeOffset.Y)
 					widget.var.drawings.CheckboxBackground.Size = Vector2.new(18, 18) * _checkboxscale
-					widget.var.drawings.CheckboxBackground.Position = _sectionPosition
-						+ Vector2.new(4, _originalSize.Y / 2 + _offset)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					widget.var.drawings.CheckboxBackground.Position = _sectionPosition + Vector2.new(7, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 
 					widget.var.drawings.Border.Size = widget.var.drawings.CheckboxBackground.Size - Vector2.new(2, 2)
-					widget.var.drawings.Border.Position = widget.var.drawings.CheckboxBackground.Position
-						+ Vector2.new(1, 1)
+					widget.var.drawings.Border.Position = widget.var.drawings.CheckboxBackground.Position + Vector2.new(1, 1)
 
-					widget.var.drawings.Title.Position = widget.var.drawings.CheckboxBackground.Position
-						+ Vector2.new(
-							(6 * SizeOffset.X) + widget.var.drawings.CheckboxBackground.Size.X + 1,
-							(Utility.GetTextBounds(widget.var.drawings.Title.Text).Y / 2) * SizeOffset.Y
-						)
+					widget.var.drawings.Title.Position = widget.var.drawings.CheckboxBackground.Position + Vector2.new((6 * SizeOffset.X) + widget.var.drawings.CheckboxBackground.Size.X + 1, (Utility.GetTextBounds(widget.var.drawings.Title.Text).Y / 2) * SizeOffset.Y)
 
-					--[[widget.var.drawings.KeybindText.Visible = self.Key ~= nil
-					widget.var.drawings.KeybindText.Position = widget.var.drawings.CheckboxBackground.Position
-						+ Vector2.new(
-							section.var.drawings.SectionBackground.Size.X
-								+ -Utility.GetTextBounds(widget.var.drawings.KeybindText.Text).X
-								- (6 * SizeOffset.X)
-								- widget.var.drawings.CheckboxBackground.Size.X
-								- 1,
-							(Utility.GetTextBounds(widget.var.drawings.Title.Text).Y / 2) * SizeOffset.Y
-						)--]]
-
-					widget.var.drawings.CheckboxBackground.Color = (
-						widget.Enabled and section.Window.theme.Widgets.Checkbox.cCheckboxChecked
-					) or section.Window.theme.Widgets.Checkbox.cCheckboxUnchecked
+					widget.var.drawings.CheckboxBackground.Color = (widget.Enabled and section.Window.theme.Widgets.Checkbox.cCheckboxChecked) or section.Window.theme.Widgets.Checkbox.cCheckboxUnchecked
 
 					_offset += widget.var.drawings.CheckboxBackground.Size.X + 8
 				elseif wType == WidgetType.TextBox then
-					widget.var.drawings.TextBoxBackground.Size =
-						Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 20 * SizeOffset.Y)
-					widget.var.drawings.TextBoxBackground.Position = _sectionPosition
-						+ Vector2.new(4, _originalSize.Y / 2 + _offset)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					widget.var.drawings.TextBoxBackground.Size = Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 20 * SizeOffset.Y)
+					widget.var.drawings.TextBoxBackground.Position = _sectionPosition + Vector2.new(4, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 
 					widget.var.drawings.Border.Size = widget.var.drawings.TextBoxBackground.Size - Vector2.new(2, 2)
-					widget.var.drawings.Border.Position = widget.var.drawings.TextBoxBackground.Position
-						+ Vector2.new(1, 1)
+					widget.var.drawings.Border.Position = widget.var.drawings.TextBoxBackground.Position + Vector2.new(1, 1)
 
-					widget.var.drawings.Write.Position = widget.var.drawings.TextBoxBackground.Position
-						+ Vector2.new(
-							3,
-							(
-								-1
-								+ widget.var.drawings.TextBoxBackground.Size.Y / 2
-								- Utility.GetTextBounds(widget.var.drawings.Placeholder.Text).Y / 2
-							)
-						)
+					widget.var.drawings.Write.Position = widget.var.drawings.TextBoxBackground.Position + Vector2.new(3, (-1 + widget.var.drawings.TextBoxBackground.Size.Y / 2 - Utility.GetTextBounds(widget.var.drawings.Placeholder.Text).Y / 2))
 
-					widget.var.drawings.Placeholder.Position = widget.var.drawings.TextBoxBackground.Position
-						+ Vector2.new(
-							3,
-							(
-								-1
-								+ widget.var.drawings.TextBoxBackground.Size.Y / 2
-								- Utility.GetTextBounds(widget.var.drawings.Placeholder.Text).Y / 2
-							)
-						)
+					widget.var.drawings.Placeholder.Position = widget.var.drawings.TextBoxBackground.Position + Vector2.new(3, (-1 + widget.var.drawings.TextBoxBackground.Size.Y / 2 - Utility.GetTextBounds(widget.var.drawings.Placeholder.Text).Y / 2))
 
 					widget.var.drawings.Placeholder.Outline = (#widget.var.drawings.Write.Text == 0 and true) or false
-					widget.var.drawings.Placeholder.Color = (
-						#widget.var.drawings.Write.Text == 0
-						and widget.Section.Window.theme.Text.cTextPlaceholder
-					)
-						or widget.Section.Window.theme.Widgets.TextBox.cTextBoxBackground -- too lazy to fix a simple bug, fast hacky fix lol
+					widget.var.drawings.Placeholder.Color = (#widget.var.drawings.Write.Text == 0 and widget.Section.Window.theme.Text.cTextPlaceholder) or widget.Section.Window.theme.Widgets.TextBox.cTextBoxBackground -- too lazy to fix a simple bug, fast hacky fix lol
 
 					_offset += widget.var.drawings.TextBoxBackground.Size.Y + 10
 				elseif wType == WidgetType.Slider then
-					widget.var.drawings.Title.Position = _sectionPosition
-						+ Vector2.new(6, _originalSize.Y / 2 + _offset)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					widget.var.drawings.Title.Position = _sectionPosition + Vector2.new(6, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 					_offset += 12
 					if #widget.var.drawings.Title.Text == 0 then
 						_offset -= 12
 					end
-					widget.var.drawings.SliderBackground.Size =
-						Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 20 * SizeOffset.Y)
-					widget.var.drawings.SliderBackground.Position = _sectionPosition
-						+ Vector2.new(4, _originalSize.Y / 2 + _offset)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					widget.var.drawings.SliderBackground.Size = Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 20 * SizeOffset.Y)
+					widget.var.drawings.SliderBackground.Position = _sectionPosition + Vector2.new(4, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 
 					widget.var.drawings.Border.Size = widget.var.drawings.SliderBackground.Size - Vector2.new(2, 2)
-					widget.var.drawings.Border.Position = widget.var.drawings.SliderBackground.Position
-						+ Vector2.new(1, 1)
+					widget.var.drawings.Border.Position = widget.var.drawings.SliderBackground.Position + Vector2.new(1, 1)
 
 					local _sizeActiveDiffer = ((widget.Value - widget.Min) / (widget.Max - widget.Min))
 
-					widget.var.drawings.SliderBackgroundActive.Size = Vector2.new(
-						widget.var.drawings.SliderBackground.Size.X * _sizeActiveDiffer,
-						widget.var.drawings.SliderBackground.Size.Y
-					) - Vector2.new(2, 2)
-					widget.var.drawings.SliderBackgroundActive.Position = widget.var.drawings.SliderBackground.Position
-						+ Vector2.new(1, 1)
+					widget.var.drawings.SliderBackgroundActive.Size = Vector2.new(widget.var.drawings.SliderBackground.Size.X * _sizeActiveDiffer, widget.var.drawings.SliderBackground.Size.Y) - Vector2.new(2, 2)
+					widget.var.drawings.SliderBackgroundActive.Position = widget.var.drawings.SliderBackground.Position + Vector2.new(1, 1)
 
-					widget.var.drawings.ValueText.Position = widget.var.drawings.SliderBackground.Position
-						+ Vector2.new(
-							widget.var.drawings.SliderBackground.Size.X / 2
-								- Utility.GetTextBounds(widget.var.drawings.ValueText.Text).X / 2,
-							Utility.GetTextBounds(widget.var.drawings.ValueText.Text).Y / 2
-						)
-					widget.var.drawings.ValueText.Text = widget.Value
-						.. widget.Suffix
-						.. "/"
-						.. widget.Max
-						.. widget.Suffix
+					widget.var.drawings.ValueText.Position = widget.var.drawings.SliderBackground.Position + Vector2.new(widget.var.drawings.SliderBackground.Size.X / 2 - Utility.GetTextBounds(widget.var.drawings.ValueText.Text).X / 2, Utility.GetTextBounds(widget.var.drawings.ValueText.Text).Y / 2)
+					widget.var.drawings.ValueText.Text = widget.Value .. widget.Suffix .. "/" .. widget.Max .. widget.Suffix
 
 					_offset += widget.var.drawings.SliderBackground.Size.Y + 10
 				elseif wType == WidgetType.RangeSlider then
-					widget.var.drawings.Title.Position = _sectionPosition
-						+ Vector2.new(6, _originalSize.Y / 2 + _offset)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					widget.var.drawings.Title.Position = _sectionPosition + Vector2.new(6, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 					_offset += 12
 					if #widget.var.drawings.Title.Text == 0 then
 						_offset -= 12
 					end
-					widget.var.drawings.RangeSliderBackground.Size =
-						Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 20 * SizeOffset.Y)
-					widget.var.drawings.RangeSliderBackground.Position = _sectionPosition
-						+ Vector2.new(4, _originalSize.Y / 2 + _offset)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					widget.var.drawings.RangeSliderBackground.Size = Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 20 * SizeOffset.Y)
+					widget.var.drawings.RangeSliderBackground.Position = _sectionPosition + Vector2.new(4, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 
 					widget.var.drawings.Border.Size = widget.var.drawings.RangeSliderBackground.Size - Vector2.new(2, 2)
-					widget.var.drawings.Border.Position = widget.var.drawings.RangeSliderBackground.Position
-						+ Vector2.new(1, 1)
+					widget.var.drawings.Border.Position = widget.var.drawings.RangeSliderBackground.Position + Vector2.new(1, 1)
 
 					local _sizeActiveDifferLow = (widget.LowValue - widget.Min) / (widget.Max - widget.Min)
 					local _sizeActiveDifferHigh = (widget.Max - widget.HighValue) / (widget.Max - widget.Min)
 
-					widget.var.drawings.RangeSliderBackgroundActiveLow.Size = Vector2.new(
-						widget.var.drawings.RangeSliderBackground.Size.X * _sizeActiveDifferLow,
-						widget.var.drawings.RangeSliderBackground.Size.Y
-					) - Vector2.new(2, 2)
-					widget.var.drawings.RangeSliderBackgroundActiveLow.Position = widget.var.drawings.RangeSliderBackground.Position
-						+ Vector2.new(1, 1)
+					widget.var.drawings.RangeSliderBackgroundActiveLow.Size = Vector2.new(widget.var.drawings.RangeSliderBackground.Size.X * _sizeActiveDifferLow, widget.var.drawings.RangeSliderBackground.Size.Y) - Vector2.new(2, 2)
+					widget.var.drawings.RangeSliderBackgroundActiveLow.Position = widget.var.drawings.RangeSliderBackground.Position + Vector2.new(1, 1)
 
-					widget.var.drawings.RangeSliderBackgroundActiveHigh.Size = Vector2.new(
-						widget.var.drawings.RangeSliderBackground.Size.X * _sizeActiveDifferHigh,
-						widget.var.drawings.RangeSliderBackground.Size.Y
-					) - Vector2.new(2, 2)
-					widget.var.drawings.RangeSliderBackgroundActiveHigh.Position = widget.var.drawings.RangeSliderBackground.Position
-						+ Vector2.new(
-							-1
-								+ widget.var.drawings.RangeSliderBackground.Size.X
-								- widget.var.drawings.RangeSliderBackgroundActiveHigh.Size.X,
-							1
-						)
+					widget.var.drawings.RangeSliderBackgroundActiveHigh.Size = Vector2.new(widget.var.drawings.RangeSliderBackground.Size.X * _sizeActiveDifferHigh, widget.var.drawings.RangeSliderBackground.Size.Y) - Vector2.new(2, 2)
+					widget.var.drawings.RangeSliderBackgroundActiveHigh.Position = widget.var.drawings.RangeSliderBackground.Position + Vector2.new(-1 + widget.var.drawings.RangeSliderBackground.Size.X - widget.var.drawings.RangeSliderBackgroundActiveHigh.Size.X, 1)
 
-					widget.var.drawings.ValueText.Position = widget.var.drawings.RangeSliderBackground.Position
-						+ Vector2.new(
-							widget.var.drawings.RangeSliderBackground.Size.X / 2
-								- Utility.GetTextBounds(widget.var.drawings.ValueText.Text).X / 2,
-							Utility.GetTextBounds(widget.var.drawings.ValueText.Text).Y / 2
-						)
-					widget.var.drawings.ValueText.Text = widget.LowValue
-						.. widget.Suffix
-						.. " - "
-						.. widget.HighValue
-						.. widget.Suffix
+					widget.var.drawings.ValueText.Position = widget.var.drawings.RangeSliderBackground.Position + Vector2.new(widget.var.drawings.RangeSliderBackground.Size.X / 2 - Utility.GetTextBounds(widget.var.drawings.ValueText.Text).X / 2, Utility.GetTextBounds(widget.var.drawings.ValueText.Text).Y / 2)
+					widget.var.drawings.ValueText.Text = widget.LowValue .. widget.Suffix .. " - " .. widget.HighValue .. widget.Suffix
 
 					_offset += widget.var.drawings.RangeSliderBackground.Size.Y + 10
 				elseif wType == WidgetType.Selection then
-					widget.var.drawings.Title.Position = _sectionPosition
-						+ Vector2.new(6, _originalSize.Y / 2 + _offset)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					widget.var.drawings.Title.Position = _sectionPosition + Vector2.new(6, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 					_offset += 12
 					if #widget.var.drawings.Title.Text == 0 then
 						_offset -= 12
 					end
-					widget.var.drawings.SelectionButtonBackground.Size =
-						Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 25 * SizeOffset.Y)
-					widget.var.drawings.SelectionButtonBackground.Position = _sectionPosition
-						+ Vector2.new(4, _originalSize.Y / 2 + _offset)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					widget.var.drawings.SelectionButtonBackground.Size = Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 25 * SizeOffset.Y)
+					widget.var.drawings.SelectionButtonBackground.Position = _sectionPosition + Vector2.new(4, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 
-					widget.var.drawings.Border.Size = widget.var.drawings.SelectionButtonBackground.Size
-						- Vector2.new(2, 2)
-					widget.var.drawings.Border.Position = widget.var.drawings.SelectionButtonBackground.Position
-						+ Vector2.new(1, 1)
+					widget.var.drawings.Border.Size = widget.var.drawings.SelectionButtonBackground.Size - Vector2.new(2, 2)
+					widget.var.drawings.Border.Position = widget.var.drawings.SelectionButtonBackground.Position + Vector2.new(1, 1)
 
-					widget.var.drawings.ValueText.Position = widget.var.drawings.SelectionButtonBackground.Position
-						+ Vector2.new(5, 1 + Utility.GetTextBounds(widget.var.drawings.ValueText.Text).Y / 2)
+					widget.var.drawings.ValueText.Position = widget.var.drawings.SelectionButtonBackground.Position + Vector2.new(5, 1 + Utility.GetTextBounds(widget.var.drawings.ValueText.Text).Y / 2)
 
 					widget.var.drawings.ValueText.Text = widget.Selected
 
@@ -2014,63 +1873,42 @@ function Window:Update() -- gotta rework this later, its ugly lmao
 							continue
 						end
 						if widget.Selected == drawings.Title.Text then
-							drawings.SelectionBackground.Color =
-								section.Window.theme.Widgets.Selection.cSelectionSelected
+							drawings.SelectionBackground.Color = section.Window.theme.Widgets.Selection.cSelectionSelected
 						else
 							drawings.SelectionBackground.Color = section.Window.theme.Widgets.Selection.cSelection
 						end
 
 						local _selectionOffset = (25 * SizeOffset.Y) * index - (25 * SizeOffset.Y)
-						drawings.SelectionBackground.Size = Vector2.new(
-							section.var.drawings.SectionBackground.Size.X - 8,
-							25 * SizeOffset.Y
-						) - Vector2.new(1, 0)
-						drawings.SelectionBackground.Position = _sectionPosition
-							+ Vector2.new(
-								4,
-								_originalSize.Y / 2
-									+ _offset
-									+ widget.var.drawings.SelectionButtonBackground.Size.Y
-									+ _selectionOffset
-							)
-							- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+						drawings.SelectionBackground.Size = Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 25 * SizeOffset.Y) - Vector2.new(1, 0)
+						drawings.SelectionBackground.Position = _sectionPosition + Vector2.new(4, _originalSize.Y / 2 + _offset + widget.var.drawings.SelectionButtonBackground.Size.Y + _selectionOffset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 
-						drawings.Title.Position = drawings.SelectionBackground.Position
-							+ Vector2.new(5, 1 + Utility.GetTextBounds(drawings.Title.Text).Y / 2)
+						drawings.Title.Position = drawings.SelectionBackground.Position + Vector2.new(5, 1 + Utility.GetTextBounds(drawings.Title.Text).Y / 2)
 
-						drawings.Border.Size = Vector2.new(
-							-2 + drawings.SelectionBackground.Size.X,
-							-2 + drawings.SelectionBackground.Size.Y
-						)
-						drawings.Border.Position = drawings.SelectionBackground.Position
-							+ Vector2.new(1, 1 + drawings.Border.Size.Y / 2 - drawings.SelectionBackground.Size.Y / 2)
+						drawings.Border.Size = Vector2.new(-2 + drawings.SelectionBackground.Size.X, -2 + drawings.SelectionBackground.Size.Y)
+						drawings.Border.Position = drawings.SelectionBackground.Position + Vector2.new(1, 1 + drawings.Border.Size.Y / 2 - drawings.SelectionBackground.Size.Y / 2)
 					end
 					_offset += widget.var.drawings.SelectionButtonBackground.Size.Y + 10
 				elseif wType == WidgetType.MultiSelection then
-					widget.var.drawings.Title.Position = _sectionPosition
-						+ Vector2.new(6, _originalSize.Y / 2 + _offset)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					widget.var.drawings.Title.Position = _sectionPosition + Vector2.new(6, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 					_offset += 12
 					if #widget.var.drawings.Title.Text == 0 then
 						_offset -= 12
 					end
-					widget.var.drawings.MultiSelectionButtonBackground.Size =
-						Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 25 * SizeOffset.Y)
-					widget.var.drawings.MultiSelectionButtonBackground.Position = _sectionPosition
-						+ Vector2.new(4, _originalSize.Y / 2 + _offset)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					widget.var.drawings.MultiSelectionButtonBackground.Size = Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 25 * SizeOffset.Y)
+					widget.var.drawings.MultiSelectionButtonBackground.Position = _sectionPosition + Vector2.new(4, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 
-					widget.var.drawings.Border.Size = widget.var.drawings.MultiSelectionButtonBackground.Size
-						- Vector2.new(2, 2)
-					widget.var.drawings.Border.Position = widget.var.drawings.MultiSelectionButtonBackground.Position
-						+ Vector2.new(1, 1)
+					widget.var.drawings.Border.Size = widget.var.drawings.MultiSelectionButtonBackground.Size - Vector2.new(2, 2)
+					widget.var.drawings.Border.Position = widget.var.drawings.MultiSelectionButtonBackground.Position + Vector2.new(1, 1)
 
-					widget.var.drawings.ValueText.Position = widget.var.drawings.MultiSelectionButtonBackground.Position
-						+ Vector2.new(5, 1 + Utility.GetTextBounds(widget.var.drawings.ValueText.Text).Y / 2)
+					widget.var.drawings.ValueText.Position = widget.var.drawings.MultiSelectionButtonBackground.Position + Vector2.new(5, 1 + Utility.GetTextBounds(widget.var.drawings.ValueText.Text).Y / 2)
 
 					table.sort(widget.Selected)
 					local _selected = ""
 					_selected = table.concat(widget.Selected, ", ")
+
+					if Utility.GetTextBounds(_selected).X >= widget.var.drawings.MultiSelectionButtonBackground.Size.X - 22 then
+						_selected = string.sub(_selected, 1, math.floor(#_selected * (widget.var.drawings.MultiSelectionButtonBackground.Size.X - 22) / Utility.GetTextBounds(_selected).X)) .. "..."
+					end
 
 					widget.var.drawings.ValueText.Text = _selected
 
@@ -2082,65 +1920,29 @@ function Window:Update() -- gotta rework this later, its ugly lmao
 							continue
 						end
 						if table.find(widget.Selected, drawings.Title.Text) then
-							drawings.MultiSelectionBackground.Color =
-								section.Window.theme.Widgets.MultiSelection.cMultiSelectionSelected
+							drawings.MultiSelectionBackground.Color = section.Window.theme.Widgets.MultiSelection.cMultiSelectionSelected
 						else
-							drawings.MultiSelectionBackground.Color =
-								section.Window.theme.Widgets.MultiSelection.cMultiSelection
+							drawings.MultiSelectionBackground.Color = section.Window.theme.Widgets.MultiSelection.cMultiSelection
 						end
 						local _selectionOffset = (25 * SizeOffset.Y) * index - (25 * SizeOffset.Y)
-						drawings.MultiSelectionBackground.Size = Vector2.new(
-							section.var.drawings.SectionBackground.Size.X - 8,
-							25 * SizeOffset.Y
-						) - Vector2.new(1, 0)
-						drawings.MultiSelectionBackground.Position = _sectionPosition
-							+ Vector2.new(
-								4,
-								_originalSize.Y / 2
-									+ _offset
-									+ widget.var.drawings.MultiSelectionButtonBackground.Size.Y
-									+ _selectionOffset
-							)
-							- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+						drawings.MultiSelectionBackground.Size = Vector2.new(section.var.drawings.SectionBackground.Size.X - 8, 25 * SizeOffset.Y) - Vector2.new(1, 0)
+						drawings.MultiSelectionBackground.Position = _sectionPosition + Vector2.new(4, _originalSize.Y / 2 + _offset + widget.var.drawings.MultiSelectionButtonBackground.Size.Y + _selectionOffset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 
-						drawings.Title.Position = drawings.MultiSelectionBackground.Position
-							+ Vector2.new(5, 1 + Utility.GetTextBounds(drawings.Title.Text).Y / 2)
+						drawings.Title.Position = drawings.MultiSelectionBackground.Position + Vector2.new(5, 1 + Utility.GetTextBounds(drawings.Title.Text).Y / 2)
 
-						drawings.Border.Size = Vector2.new(
-							-2 + drawings.MultiSelectionBackground.Size.X,
-							-2 + drawings.MultiSelectionBackground.Size.Y
-						)
-						drawings.Border.Position = drawings.MultiSelectionBackground.Position
-							+ Vector2.new(
-								1,
-								1 + drawings.Border.Size.Y / 2 - drawings.MultiSelectionBackground.Size.Y / 2
-							)
+						drawings.Border.Size = Vector2.new(-2 + drawings.MultiSelectionBackground.Size.X, -2 + drawings.MultiSelectionBackground.Size.Y)
+						drawings.Border.Position = drawings.MultiSelectionBackground.Position + Vector2.new(1, 1 + drawings.Border.Size.Y / 2 - drawings.MultiSelectionBackground.Size.Y / 2)
 					end
 					_offset += widget.var.drawings.MultiSelectionButtonBackground.Size.Y + 10
 				elseif wType == WidgetType.Keybind then
-					widget.var.drawings.KeybindText.Position = _sectionPosition
-						+ Vector2.new(6, _originalSize.Y / 2 + _offset)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
-					widget.var.drawings.KeybindKey.Position = _sectionPosition
-						+ Vector2.new(
-							-6
-								+ section.var.drawings.SectionBackground.Size.X
-								- Utility.GetTextBounds(widget.var.drawings.KeybindKey.Text).X,
-							_originalSize.Y / 2 + _offset
-						)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					widget.var.drawings.KeybindText.Position = _sectionPosition + Vector2.new(6, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					widget.var.drawings.KeybindKey.Position = _sectionPosition + Vector2.new(-6 + section.var.drawings.SectionBackground.Size.X - Utility.GetTextBounds(widget.var.drawings.KeybindKey.Text).X, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 					widget.var.drawings.KeybindKey.Text = widget.Key
 					_offset += 12
 				elseif wType == WidgetType.Colorpicker then
-					widget.var.drawings.Title.Position = _sectionPosition
-						+ Vector2.new(6, _originalSize.Y / 2 + _offset)
-						- Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
+					widget.var.drawings.Title.Position = _sectionPosition + Vector2.new(6, _originalSize.Y / 2 + _offset) - Vector2.new(0, section.var.drawings.SectionBackground.Size.Y / 2)
 					widget.var.drawings.ColorPreview.Size = Vector2.new(40 * SizeOffset.X, 15 * SizeOffset.Y)
-					widget.var.drawings.ColorPreview.Position = _sectionPosition
-						+ Vector2.new(
-							-5 - widget.var.drawings.ColorPreview.Size.X + section.var.drawings.SectionBackground.Size.X,
-							_offset
-						)
+					widget.var.drawings.ColorPreview.Position = _sectionPosition + Vector2.new(-5 - widget.var.drawings.ColorPreview.Size.X + section.var.drawings.SectionBackground.Size.X, _offset)
 					widget.var.drawings.ColorPreview.Color = widget.Color
 					_offset += 12
 
@@ -2150,27 +1952,16 @@ function Window:Update() -- gotta rework this later, its ugly lmao
 					end
 				end
 			end
+			_offset -= 8
 			_offset *= SizeOffset.Y
 
-			section.var.drawings.SectionBackground.Size = Vector2.new(Drawings.Background.Size.X / 2 - _sizeOffset, 20)
-				+ Vector2.new(0, _offset)
-			section.var.drawings.SectionBackground.Position = Vector2.new(
-				Drawings.TopBar.Position.X,
-				Drawings.TopBar.Position.Y
-					+ Drawings.TopBar.Size.Y
-					+ tab.var.drawings.TabBackground.Size.Y
-					+ SectionOffsetY
-			) + Vector2.new(TabOffsetX + _sideAddition, SectionOffsetY + _toAddY)
+			section.var.drawings.SectionBackground.Size = Vector2.new(Drawings.Background.Size.X / 2 - _sizeOffset, 20) + Vector2.new(0, _offset)
+			section.var.drawings.SectionBackground.Position = Vector2.new(Drawings.TopBar.Position.X, Drawings.TopBar.Position.Y + Drawings.TopBar.Size.Y + tab.var.drawings.TabBackground.Size.Y + SectionOffsetY) + Vector2.new(TabOffsetX + _sideAddition, SectionOffsetY + _toAddY)
 
 			section.var.drawings.Border.Size = section.var.drawings.SectionBackground.Size - Vector2.new(2, 2)
 			section.var.drawings.Border.Position = section.var.drawings.SectionBackground.Position + Vector2.new(1, 1)
 
-			section.var.drawings.Title.Position = section.var.drawings.SectionBackground.Position
-				+ Vector2.new(
-					section.var.drawings.SectionBackground.Size.X / 2
-						- Utility.GetTextBounds(section.var.drawings.Title.Text).X / 2,
-					-Utility.GetTextBounds(section.var.drawings.Title.Text).Y / 2
-				)
+			section.var.drawings.Title.Position = section.var.drawings.SectionBackground.Position + Vector2.new(section.var.drawings.SectionBackground.Size.X / 2 - Utility.GetTextBounds(section.var.drawings.Title.Text).X / 2, -Utility.GetTextBounds(section.var.drawings.Title.Text).Y / 2)
 
 			if section.Side == "Left" then
 				_otherSectionsOffsetL += section.var.drawings.SectionBackground.Size.Y + 10
@@ -2186,48 +1977,50 @@ function Window:Unload()
 end
 
 function Window:Initialize()
+	if self.initialized then
+		return
+	end
 	self.initialized = true
 	self.running = true
 
-	while true and self.running do
-		local s, e = pcall(function()
-			task.spawn(function()
+	spawn(function()
+		while true and self.running do
+			local s, e = pcall(function()
 				self:InputUpdate()
 				self:Update()
 			end)
-		end)
 
-		if e then
-			error(e)
-			self.running = false
+			if e then
+				error(e)
+				self.running = false
+			end
+			local _fps = 30
+			task.wait(1 / _fps)
 		end
-		local _fps = 30
-		task.wait(1 / _fps)
-	end
-	for _, key in self.input do
-		key.holdevent:DisconnectAll()
-		key.keydownevent:DisconnectAll()
-		key.keyupevent:DisconnectAll()
-	end
+		for _, key in self.input do
+			key.holdevent:DisconnectAll()
+			key.keydownevent:DisconnectAll()
+			key.keyupevent:DisconnectAll()
+		end
 
-	Utility.RemoveDrawings(self.window.var.drawings)
-	for _, tab in self.window.var.tabs do
-		Utility.RemoveDrawings(tab.var.drawings)
-		for _, section in tab.var.sections do
-			Utility.RemoveDrawings(section.var.drawings)
-			for _, widget in section.var.widgets do
-				Utility.RemoveDrawings(widget.var.drawings)
-				if widget.WidgetType == WidgetType.Selection or widget.WidgetType == WidgetType.MultiSelection then
-					for _, drawings in widget.var.SelectionDrawings do
-						Utility.RemoveDrawings(drawings)
+		Utility.RemoveDrawings(self.window.var.drawings)
+		for _, tab in self.window.var.tabs do
+			Utility.RemoveDrawings(tab.var.drawings)
+			for _, section in tab.var.sections do
+				Utility.RemoveDrawings(section.var.drawings)
+				for _, widget in section.var.widgets do
+					Utility.RemoveDrawings(widget.var.drawings)
+					if widget.WidgetType == WidgetType.Selection or widget.WidgetType == WidgetType.MultiSelection then
+						for _, drawings in widget.var.SelectionDrawings do
+							Utility.RemoveDrawings(drawings)
+						end
+					elseif widget.WidgetType == WidgetType.Colorpicker then
+						Utility.RemoveDrawings(widget.var.pixelDrawings)
 					end
-				elseif widget.WidgetType == WidgetType.Colorpicker then
-					Utility.RemoveDrawings(widget.var.pixelDrawings)
 				end
 			end
 		end
-	end
-	setrobloxinput(true)
+	end)
 end
 
 return UI
